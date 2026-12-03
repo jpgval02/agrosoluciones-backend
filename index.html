@@ -36,6 +36,16 @@
         .navidad-saludo { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; white-space: nowrap; font-size: 12px; font-weight: 700; letter-spacing: .04em; color: #fde68a; }
         .navidad-saludo .txt { display: none; }
         @media (min-width: 768px) { .navidad-saludo { font-size: 13px; } .navidad-saludo .txt { display: inline; } }
+        body.navidad #login-container { position: relative; overflow-x: clip; }
+        .navidad-esferas { position: absolute; top: 0; left: 0; right: 0; height: 0; pointer-events: none; z-index: 5; }
+        .navidad-esferas .esfera { --k: 1; position: absolute; top: 0; margin-left: calc(var(--d) * -.5px * var(--k)); transform-origin: 50% 0; animation: balanceoEsfera var(--t, 4.2s) ease-in-out var(--r, 0s) infinite alternate; }
+        .navidad-esferas .hilo { width: 1px; margin: 0 auto; height: calc(var(--l) * 1px * var(--k)); background: rgba(120, 113, 108, .65); }
+        .navidad-esferas .tapa { width: calc(var(--d) * .3px * var(--k)); height: calc(var(--d) * .17px * var(--k)); margin: 0 auto; border-radius: 2px 2px 0 0; background: linear-gradient(#fcd34d, #b45309); }
+        .navidad-esferas .bola { width: calc(var(--d) * 1px * var(--k)); height: calc(var(--d) * 1px * var(--k)); border-radius: 50%; background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.9) 0 7%, var(--c1) 24%, var(--c2) 100%); box-shadow: 0 5px 9px rgba(0,0,0,.22); position: relative; left: 0; }
+        .navidad-esferas .esfera > div { position: relative; }
+        @keyframes balanceoEsfera { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+        @media (max-width: 640px) { .navidad-esferas .esfera { --k: .7; } .navidad-esferas .esfera.solo-escritorio { display: none; } }
+        @media (prefers-reduced-motion: reduce) { .navidad-esferas .esfera { animation: none; } }
         .navidad-login { display: block; margin-top: 6px; font-size: 13px; font-weight: 700; color: #b91c1c; }
         /* Oculta los botones de "eliminar" para cualquier rol distinto de admin */
         body.rol-no-admin .btn-eliminar-rol { display: none !important; }
@@ -5513,6 +5523,28 @@
         var nav = document.querySelector('#dashboard-container > nav');
         if (nav) { var s = document.createElement('span'); s.className = 'navidad-saludo'; s.innerHTML = '🎄<span class="txt"> Felices fiestas 🎄</span>'; nav.appendChild(s); }
         var sub = document.querySelector('#login-container p');
+        var login = document.getElementById('login-container');
+        if (login) {
+            var ROJO = ['#ef4444', '#991b1b'], VERDE = ['#22c55e', '#166534'], ORO = ['#fcd34d', '#b45309'];
+            // x = posición horizontal (%), l = largo del hilo (px), d = diámetro (px), c = colores, t = duración del balanceo, r = desfase, e = solo escritorio
+            var esferas = [
+                { x: 5,  l: 52, d: 34, c: ROJO,  t: 4.6, r: -1.2 },
+                { x: 14, l: 96, d: 28, c: ORO,   t: 3.8, r: -2.4, e: 1 },
+                { x: 23, l: 34, d: 26, c: VERDE, t: 5.0, r: -0.6, e: 1 },
+                { x: 77, l: 38, d: 26, c: VERDE, t: 4.2, r: -3.1, e: 1 },
+                { x: 86, l: 90, d: 30, c: ROJO,  t: 3.6, r: -1.7, e: 1 },
+                { x: 95, l: 56, d: 34, c: ORO,   t: 4.8, r: -2.9 }
+            ];
+            var cont = document.createElement('div'); cont.className = 'navidad-esferas'; cont.setAttribute('aria-hidden', 'true');
+            esferas.forEach(function (e) {
+                var el = document.createElement('div'); el.className = 'esfera' + (e.e ? ' solo-escritorio' : '');
+                el.style.left = e.x + '%'; el.style.setProperty('--l', e.l); el.style.setProperty('--d', e.d);
+                el.style.setProperty('--c1', e.c[0]); el.style.setProperty('--c2', e.c[1]); el.style.setProperty('--t', e.t + 's'); el.style.setProperty('--r', e.r + 's');
+                el.innerHTML = '<div class="hilo"></div><div class="tapa"></div><div class="bola"></div>';
+                cont.appendChild(el);
+            });
+            login.appendChild(cont);
+        }
         if (sub) { var l = document.createElement('span'); l.className = 'navidad-login'; l.textContent = '🎄 ¡Felices fiestas! 🎄'; sub.appendChild(l); }
     })();
     </script>

@@ -31,6 +31,12 @@
         .solo-operaciones { display: none !important; }
         .vista-operaciones .solo-operaciones { display: flex !important; }
         .vista-operaciones .tarjeta-dinero-op { display: none !important; }
+        /* ===== Detalle navideño (solo del 1 de diciembre al 6 de enero; se activa y se quita solo) ===== */
+        body.navidad #dashboard-container > nav::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; pointer-events: none; background: repeating-linear-gradient(90deg, #dc2626 0 18px, #ffffff 18px 24px, #16a34a 24px 42px, #ffffff 42px 48px); }
+        .navidad-saludo { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; white-space: nowrap; font-size: 12px; font-weight: 700; letter-spacing: .04em; color: #fde68a; }
+        .navidad-saludo .txt { display: none; }
+        @media (min-width: 768px) { .navidad-saludo { font-size: 13px; } .navidad-saludo .txt { display: inline; } }
+        .navidad-login { display: block; margin-top: 6px; font-size: 13px; font-weight: 700; color: #b91c1c; }
         /* Oculta los botones de "eliminar" para cualquier rol distinto de admin */
         body.rol-no-admin .btn-eliminar-rol { display: none !important; }
         /* Operaciones: oculta editar/eliminar para roles de solo lectura (ej. financiero) */
@@ -5495,6 +5501,20 @@
             };
         }
         conectarWebSocket();
+    </script>
+    <script>
+    // Detalle navideño: se activa solo del 1 de diciembre al 6 de enero. Para forzarlo: true (siempre) o false (nunca); null = automático.
+    (function () {
+        var FORZAR_NAVIDAD = null;
+        var hoy = new Date(), mes = hoy.getMonth(), dia = hoy.getDate();
+        var epoca = (mes === 11) || (mes === 0 && dia <= 6);
+        if (FORZAR_NAVIDAD === false || (FORZAR_NAVIDAD === null && !epoca)) return;
+        document.body.classList.add('navidad');
+        var nav = document.querySelector('#dashboard-container > nav');
+        if (nav) { var s = document.createElement('span'); s.className = 'navidad-saludo'; s.innerHTML = '🎄<span class="txt"> Felices fiestas 🎄</span>'; nav.appendChild(s); }
+        var sub = document.querySelector('#login-container p');
+        if (sub) { var l = document.createElement('span'); l.className = 'navidad-login'; l.textContent = '🎄 ¡Felices fiestas! 🎄'; sub.appendChild(l); }
+    })();
     </script>
 </body>
 </html>

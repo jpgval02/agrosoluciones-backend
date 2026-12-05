@@ -37,6 +37,12 @@
         .navidad-saludo .txt { display: none; }
         @media (min-width: 768px) { .navidad-saludo { font-size: 13px; } .navidad-saludo .txt { display: inline; } }
         body.navidad #login-container { position: relative; overflow-x: clip; }
+        .navidad-luces { position: absolute; top: 0; left: 0; right: 0; height: 0; pointer-events: none; z-index: 4; }
+        .navidad-luces svg { position: absolute; top: 0; left: 0; overflow: visible; }
+        .navidad-luces .foco { position: absolute; width: 7px; height: 11px; margin-left: -3.5px; border-radius: 50% 50% 46% 46%; background: var(--fc); box-shadow: 0 0 9px 2px var(--fc); animation: titilarFoco 2.6s ease-in-out var(--fd, 0s) infinite; }
+        .navidad-luces .foco::before { content: ""; position: absolute; left: 50%; top: -3px; width: 4px; height: 3px; margin-left: -2px; background: #475569; border-radius: 1px; }
+        @keyframes titilarFoco { 0%, 100% { opacity: 1; } 50% { opacity: .45; box-shadow: 0 0 3px 0 var(--fc); } }
+        @media (prefers-reduced-motion: reduce) { .navidad-luces .foco { animation: none; } }
         .navidad-esferas { position: absolute; top: 0; left: 0; right: 0; height: 0; pointer-events: none; z-index: 5; }
         .navidad-esferas .esfera { --k: 1; position: absolute; top: 0; margin-left: calc(var(--d) * -.5px * var(--k)); transform-origin: 50% 0; animation: balanceoEsfera var(--t, 4.2s) ease-in-out var(--r, 0s) infinite alternate; }
         .navidad-esferas .hilo { width: 1px; margin: 0 auto; height: calc(var(--l) * 1px * var(--k)); background: rgba(120, 113, 108, .65); }
@@ -5544,6 +5550,28 @@
                 cont.appendChild(el);
             });
             login.appendChild(cont);
+        }
+        if (login) {
+            var lucesCont = document.createElement('div'); lucesCont.className = 'navidad-luces'; lucesCont.setAttribute('aria-hidden', 'true');
+            login.insertBefore(lucesCont, login.firstChild);
+            var COLORES_FOCO = ['#ef4444', '#fbbf24', '#22c55e', '#fde68a'];
+            var dibujarLuces = function () {
+                var ancho = login.clientWidth || window.innerWidth, chico = ancho < 640;
+                var tramos = Math.max(2, Math.round(ancho / (chico ? 200 : 330))), caida = chico ? 15 : 24, focosPorTramo = chico ? 4 : 6;
+                var largoTramo = ancho / tramos, ruta = '', focos = '', n = 0;
+                for (var i = 0; i < tramos; i++) {
+                    var x0 = i * largoTramo;
+                    ruta += 'M' + x0.toFixed(1) + ' 0 Q' + (x0 + largoTramo / 2).toFixed(1) + ' ' + (caida * 2) + ' ' + (x0 + largoTramo).toFixed(1) + ' 0 ';
+                    for (var k = 0; k < focosPorTramo; k++) {
+                        var u = (k + 0.5) / focosPorTramo, x = x0 + u * largoTramo, y = 4 * caida * u * (1 - u);
+                        focos += '<i class="foco" style="left:' + x.toFixed(1) + 'px;top:' + (y + 1).toFixed(1) + 'px;--fc:' + COLORES_FOCO[n % COLORES_FOCO.length] + ';--fd:-' + ((n * 0.37) % 2.6).toFixed(2) + 's"></i>';
+                        n++;
+                    }
+                }
+                lucesCont.innerHTML = '<svg width="' + ancho + '" height="' + (caida + 2) + '"><path d="' + ruta + '" fill="none" stroke="rgba(71,85,105,.75)" stroke-width="1.3"/></svg>' + focos;
+            };
+            dibujarLuces();
+            var tRedim; window.addEventListener('resize', function () { clearTimeout(tRedim); tRedim = setTimeout(dibujarLuces, 150); });
         }
         if (sub) { var l = document.createElement('span'); l.className = 'navidad-login'; l.textContent = '🎄 ¡Felices fiestas! 🎄'; sub.appendChild(l); }
     })();

@@ -944,6 +944,21 @@
                         </div>
                         <div class="overflow-x-auto custom-scrollbar"><table class="min-w-full divide-y divide-gray-100 text-sm"><thead class="bg-[#187547] text-white"><tr><th class="px-6 py-3 text-left text-xs font-semibold tracking-wider">PROPIEDAD / PREDIO</th><th class="px-6 py-3 text-center text-xs font-semibold tracking-wider">CULTIVO</th><th class="px-6 py-3 text-center text-xs font-semibold tracking-wider">SUPERFICIE</th><th class="px-6 py-3 text-center text-xs font-semibold tracking-wider">ACCIONES</th></tr></thead><tbody id="cuerpoTablaPropiedades" class="bg-white divide-y divide-gray-100"></tbody></table></div>
                     </div>
+
+                    <!-- CONTACTOS WEB (solo admin): mensajes que llegan del formulario del sitio público -->
+                    <div id="card-contactos-web" class="hidden bg-white rounded-2xl shadow-lg border border-gray-200 overflow-hidden">
+                        <div class="tabla-header px-4 md:px-6 py-4 flex flex-col md:flex-row md:justify-between items-center text-white gap-3">
+                            <h2 class="text-xs md:text-sm font-bold uppercase tracking-wider whitespace-nowrap"><i class="fa-solid fa-globe mr-2"></i> Contactos web <span id="cw-badge-titulo" class="hidden ml-2 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full"></span></h2>
+                            <p class="text-[11px] text-white/80">Personas que escribieron desde el formulario del sitio web</p>
+                        </div>
+                        <div class="px-4 md:px-6 py-2 bg-gray-50 border-b border-gray-200 flex gap-2 text-xs flex-wrap">
+                            <button id="cwTab_nuevo" onclick="cwCambiarFiltro('nuevo')" class="tab-crm tab-crm-activo">Nuevos</button>
+                            <button id="cwTab_contactado" onclick="cwCambiarFiltro('contactado')" class="tab-crm">Contactados</button>
+                            <button id="cwTab_convertido" onclick="cwCambiarFiltro('convertido')" class="tab-crm">Convertidos</button>
+                            <button id="cwTab_todos" onclick="cwCambiarFiltro('todos')" class="tab-crm">Todos</button>
+                        </div>
+                        <div class="overflow-x-auto custom-scrollbar"><table class="min-w-full divide-y divide-gray-100 text-sm"><thead class="bg-[#187547] text-white"><tr><th class="px-6 py-3 text-left text-xs font-semibold uppercase">Recibido</th><th class="px-6 py-3 text-left text-xs font-semibold uppercase">Contacto</th><th class="px-6 py-3 text-left text-xs font-semibold uppercase">Lo que necesita</th><th class="px-6 py-3 text-center text-xs font-semibold uppercase">Estado</th><th class="px-6 py-3 text-center text-xs font-semibold uppercase">Acciones</th></tr></thead><tbody id="cuerpoTablaContactosWeb" class="divide-y divide-gray-100"></tbody></table></div>
+                    </div>
                 </div>
             </div>
 
@@ -2045,6 +2060,7 @@
                 cambiarVista('inicio');
             }
 
+            if (typeof cwRender === 'function') cwRender();
             document.body.classList.toggle('rol-operador', esOperador);
             // Auxiliar del Auxiliar SÍ puede borrar registros, aunque no vea dinero
             document.body.classList.toggle('rol-no-admin', rolUsuario !== 'admin' && rolUsuario !== 'auxiliar_del_auxiliar');
@@ -3482,6 +3498,127 @@
             } catch (e) { alert('No se pudo guardar: ' + e.message); almCargarOrganigrama(); }
         }
 
+        // ---------- Contactos web (solo admin): formulario del sitio público ----------
+        let cwContactos = [];
+        let cwFiltro = 'nuevo';
+        let cwConvirtiendoId = null;
+        const cwEsc = (t) => almEsc(t == null ? '' : String(t));
+        async function cwCargar() {
+            if (rolUsuario !== 'admin') { cwContactos = []; return; }
+            try {
+                const res = await fetchAPI(`${API_URL}/contactos-web/`);
+                if (res.ok) cwContactos = await res.json();
+            } catch (e) { /* sin conexión o migración sin correr: el resto del sistema sigue igual */ }
+            cwRender();
+        }
+        function cwNuevos() { return cwContactos.filter(c => c.estado === 'nuevo'); }
+        function cwCambiarFiltro(f) { cwFiltro = f; cwRender(); }
+        function cwRender() {
+            const card = document.getElementById('card-contactos-web');
+            if (!card) return;
+            card.classList.toggle('hidden', rolUsuario !== 'admin');
+            if (rolUsuario !== 'admin') return;
+            const cuenta = { nuevo: 0, contactado: 0, convertido: 0 };
+            cwContactos.forEach(c => { if (cuenta[c.estado] !== undefined) cuenta[c.estado]++; });
+            const nombres = { nuevo: 'Nuevos', contactado: 'Contactados', convertido: 'Convertidos', todos: 'Todos' };
+            ['nuevo', 'contactado', 'convertido', 'todos'].forEach(k => {
+                const b = document.getElementById('cwTab_' + k);
+                if (!b) return;
+                const n = k === 'todos' ? cwContactos.length : cuenta[k];
+                b.textContent = `${nombres[k]} (${n})`;
+                b.classList.toggle('tab-crm-activo', k === cwFiltro);
+            });
+            const bt = document.getElementById('cw-badge-titulo');
+            if (bt) { bt.textContent = cuenta.nuevo + (cuenta.nuevo === 1 ? ' nuevo' : ' nuevos'); bt.classList.toggle('hidden', cuenta.nuevo === 0); }
+            const filas = cwFiltro === 'todos' ? cwContactos : cwContactos.filter(c => c.estado === cwFiltro);
+            const cuerpo = document.getElementById('cuerpoTablaContactosWeb');
+            if (!filas.length) {
+                cuerpo.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center text-xs text-gray-400 font-bold">${cwContactos.length ? 'No hay contactos en esta pestaña.' : 'Aún no ha llegado ningún mensaje desde el sitio web.'}</td></tr>`;
+                return;
+            }
+            const colores = { nuevo: 'bg-red-50 text-red-700 border-red-200', contactado: 'bg-amber-50 text-amber-700 border-amber-200', convertido: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+            cuerpo.innerHTML = filas.map(c => {
+                const fecha = c.creado_en ? new Date(c.creado_en).toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+                const dig = String(c.telefono || '').replace(/\D/g, '').slice(-10);
+                const wa = dig.length === 10 ? `<a href="https://wa.me/52${dig}" target="_blank" rel="noopener noreferrer" class="text-emerald-600 hover:text-emerald-800 ml-2" title="WhatsApp"><i class="fa-brands fa-whatsapp"></i></a>` : '';
+                const sel = ['nuevo', 'contactado', 'convertido'].map(e => `<option value="${e}" ${c.estado === e ? 'selected' : ''}>${nombres[e].replace(/s$/, '')}</option>`).join('');
+                return `<tr class="${c.estado === 'nuevo' ? 'bg-red-50/40' : ''}">
+                    <td class="px-6 py-4 text-xs text-gray-500 whitespace-nowrap">${cwEsc(fecha)}</td>
+                    <td class="px-6 py-4"><p class="font-bold text-sm">${cwEsc(c.nombre)}</p>
+                        <p class="text-[11px] text-gray-600"><a href="tel:${cwEsc(dig)}" class="hover:underline">${cwEsc(c.telefono)}</a>${wa}</p>
+                        ${c.correo ? `<p class="text-[11px] text-gray-500"><a href="mailto:${cwEsc(c.correo)}" class="hover:underline">${cwEsc(c.correo)}</a></p>` : ''}</td>
+                    <td class="px-6 py-4 max-w-xs">${c.cultivo ? `<p class="text-[11px] font-bold text-gray-700">${cwEsc(c.cultivo)}</p>` : ''}<p class="text-[11px] text-gray-500 whitespace-pre-line break-words">${cwEsc(c.mensaje)}</p></td>
+                    <td class="px-6 py-4 text-center"><select onchange="cwCambiarEstado('${c.id}', this.value)" class="text-[11px] font-bold px-2 py-1 rounded-lg border cursor-pointer ${colores[c.estado] || ''}">${sel}</select></td>
+                    <td class="px-6 py-4 text-center whitespace-nowrap">
+                        ${c.estado !== 'convertido' ? `<button onclick="cwCrearCliente('${c.id}')" class="text-[10px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white px-2 py-1 rounded transition-colors"><i class="fa-solid fa-user-plus mr-1"></i>Crear cliente</button>` : ''}
+                        <button onclick="cwEliminar('${c.id}')" class="text-gray-400 hover:text-red-600 ml-2" title="Eliminar (spam)"><i class="fa-solid fa-trash"></i></button>
+                    </td></tr>`;
+            }).join('');
+        }
+        async function cwCambiarEstado(id, estado) {
+            try {
+                const res = await fetchAPI(`${API_URL}/contactos-web/${id}/estado`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estado }) });
+                if (!res.ok) throw new Error();
+                const c = cwContactos.find(x => String(x.id) === String(id));
+                if (c) c.estado = estado;
+            } catch (e) { alert('No se pudo cambiar el estado. Intenta de nuevo.'); }
+            cwRender(); revisarSeguimientos();
+        }
+        async function cwEliminar(id) {
+            if (!confirm('¿Eliminar este mensaje? Úsalo para spam o mensajes repetidos.')) return;
+            try {
+                const res = await fetchAPI(`${API_URL}/contactos-web/${id}`, { method: 'DELETE' });
+                if (!res.ok) throw new Error();
+                cwContactos = cwContactos.filter(x => String(x.id) !== String(id));
+            } catch (e) { alert('No se pudo eliminar. Intenta de nuevo.'); }
+            cwRender(); revisarSeguimientos();
+        }
+        function cwCrearCliente(id) {
+            const c = cwContactos.find(x => String(x.id) === String(id));
+            if (!c) return;
+            limpiarFormCliente();
+            const partes = String(c.nombre || '').trim().split(/\s+/);
+            const nNombre = partes.length >= 4 ? 2 : 1;
+            document.getElementById('nombre').value = partes.slice(0, nNombre).join(' ');
+            document.getElementById('apellidos').value = partes.slice(nNombre).join(' ');
+            document.getElementById('telefono').value = c.telefono || '';
+            document.getElementById('email').value = c.correo || '';
+            document.getElementById('estado_cliente').value = 'Prospecto';
+            document.getElementById('tituloFormCliente').innerHTML = `<i class="fa-solid fa-globe text-green-600 mr-2 text-xl md:text-2xl"></i> Nuevo Registro (desde sitio web)`;
+            document.getElementById('btnCancelarCliente').classList.remove('hidden');
+            cwConvirtiendoId = c.id;
+            cerrarPanelNotif();
+            cambiarVista('inicio');
+            setTimeout(() => { const n = document.getElementById('no_cliente'); if (n) n.focus(); }, 150);
+        }
+        function cwIrAContactos() {
+            cerrarPanelNotif();
+            cambiarVista('ventas-crm');
+            setTimeout(() => { const el = document.getElementById('card-contactos-web'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
+        }
+        function cwAgregarTarjetasCampanita(lista) {
+            const nuevos = cwNuevos();
+            nuevos.slice(0, 5).forEach(c => {
+                const div = document.createElement('div');
+                div.className = 'bg-gray-800 rounded-xl p-3 border-l-4 border-l-sky-500 shadow-sm';
+                const resumen = [c.cultivo, c.mensaje].filter(Boolean).join(' — ');
+                div.innerHTML = `<p class="font-bold text-white text-sm pr-2 truncate"><i class="fa-solid fa-globe mr-1 text-sky-400"></i> Nuevo contacto web: ${cwEsc(c.nombre)}</p>
+                    <p class="text-[10px] text-gray-400 mb-1">${cwEsc(c.telefono)}</p>
+                    <p class="text-[10px] text-gray-500 mb-2 line-clamp-2">${cwEsc(resumen.slice(0, 140))}</p>
+                    <div class="flex gap-2 mt-2">
+                        <button onclick="cwIrAContactos()" class="flex-1 bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-bold py-1.5 rounded transition-colors shadow-sm">Ver en Ventas CRM</button>
+                        <button onclick="cwCambiarEstado('${c.id}','contactado')" class="flex-1 bg-gray-700 hover:bg-gray-600 text-white text-[10px] font-bold py-1.5 rounded border border-gray-600">Ya lo contacté</button>
+                    </div>`;
+                lista.appendChild(div);
+            });
+            if (nuevos.length > 5) {
+                const div = document.createElement('div');
+                div.className = 'text-center text-[10px] text-gray-400 py-1';
+                div.innerHTML = `y ${nuevos.length - 5} contacto(s) web más · <button onclick="cwIrAContactos()" class="underline text-sky-400">ver todos</button>`;
+                lista.appendChild(div);
+            }
+        }
+
         // ---------- Campanita ----------
         async function cargarPendientesAlmacen() {
             try {
@@ -3491,6 +3628,7 @@
                     almPendientes = { por_aprobar: data.por_aprobar || [], por_entregar: data.por_entregar || [], por_comprar: data.por_comprar || [], respuestas: data.respuestas || [] };
                 }
             } catch (e) { /* sin conexión o migración sin correr: la campanita sigue con lo demás */ }
+            await cwCargar();
             revisarSeguimientos();
         }
         function almTotalPendientes() {
@@ -3609,7 +3747,7 @@
                 }
             });
 
-            const total = seguimientosPendientes.length + mantenimientosPendientes.length + almTotalPendientes();
+            const total = seguimientosPendientes.length + mantenimientosPendientes.length + almTotalPendientes() + (rolUsuario === 'admin' ? cwNuevos().length : 0);
             if (total > 0) {
                 badge.textContent = total;
                 badge.classList.remove('hidden');
@@ -3675,6 +3813,7 @@
             });
 
             almAgregarTarjetasCampanita(lista);
+            if (rolUsuario === 'admin') cwAgregarTarjetasCampanita(lista);
         }
         
         function toggleNotificaciones() {
@@ -4953,13 +5092,15 @@
         
         document.getElementById('registroForm').addEventListener('submit', async function(e) { 
             e.preventDefault(); const id = document.getElementById('editClienteId').value; 
+            const cwId = cwConvirtiendoId;
             const datos = { 
                 nombre: document.getElementById('nombre').value, apellidos: document.getElementById('apellidos').value, 
                 email: document.getElementById('email').value, telefono: document.getElementById('telefono').value, 
                 rfc: document.getElementById('rfc').value, estado: document.getElementById('estado_cliente').value,
                 no_cliente: document.getElementById('no_cliente').value 
             }; 
-            await fetchAPI(id ? `${API_URL}/clientes/${id}` : `${API_URL}/clientes/`, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) }); 
+            const resCli = await fetchAPI(id ? `${API_URL}/clientes/${id}` : `${API_URL}/clientes/`, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) }); 
+            if (cwId && !id && resCli && resCli.ok) { try { await fetchAPI(`${API_URL}/contactos-web/${cwId}/estado`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estado: 'convertido' }) }); } catch (e) {} }
             limpiarFormCliente(); await inicializarPanel(); 
         });
         
@@ -4979,6 +5120,7 @@
         }
         
         function limpiarFormCliente() { 
+            cwConvirtiendoId = null;
             document.getElementById('registroForm').reset(); document.getElementById('editClienteId').value = ''; 
             document.getElementById('estado_cliente').value = 'Prospecto'; document.getElementById('no_cliente').value = '';
             document.getElementById('email').value = '';

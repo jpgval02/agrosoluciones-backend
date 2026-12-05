@@ -1322,6 +1322,113 @@ async def agregar_observacion(servicio_id: str, cuerpo: ObservacionNueva, usuari
     except Exception as e: raise HTTPException(status_code=500, detail=str(e))
 
 # ============================================================
+# --- CONTACTOS WEB: formulario público del sitio -> sistema (solo admin los ve) ---
+import re as _re
+import time as _time
+from fastapi import Request
+
+class ContactoWeb(BaseModel):
+    nombre: str
+    telefono: str
+    correo: Optional[str] = None
+    cultivo: Optional[str] = None
+    mensaje: Optional[str] = None
+    sitio_web: Optional[str] = None   # honeypot: campo oculto que un humano nunca llena
+
+class EstadoContactoWeb(BaseModel):
+    estado: str
+
+_RATE_WEB = {}            # ip -> [timestamps]
+_RATE_WEB_MAX = 3         # envíos permitidos...
+_RATE_WEB_VENTANA = 600   # ...por IP cada 10 minutos
+_ESTADOS_CONTACTO_WEB = ("nuevo", "contactado", "convertido")
+
+def _ip_cliente(request: Request) -> str:
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "desconocida"
+
+def _limpiar_texto(valor, maximo):
+    if valor is None:
+        return None
+    valor = _re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(valor)).strip()
+    return valor[:maximo] or None
+
+@app.post("/web/contacto")
+async def recibir_contacto_web(datos: ContactoWeb, request: Request):
+    # Honeypot: un bot llenó el campo oculto. Respondemos "ok" para que no reintente, pero no guardamos nada.
+    if datos.sitio_web:
+        return {"mensaje": "Recibido"}
+
+    ip = _ip_cliente(request)
+    ahora = _time.time()
+    recientes = [t for t in _RATE_WEB.get(ip, []) if ahora - t < _RATE_WEB_VENTANA]
+    if len(recientes) >= _RATE_WEB_MAX:
+        raise HTTPException(status_code=429, detail="Has enviado varios mensajes seguidos. Intenta de nuevo en unos minutos o llámanos.")
+
+    nombre = _limpiar_texto(datos.nombre, 120)
+    telefono = _limpiar_texto(datos.telefono, 30)
+    correo = _limpiar_texto(datos.correo, 160)
+    cultivo = _limpiar_texto(datos.cultivo, 160)
+    mensaje = _limpiar_texto(datos.mensaje, 2000)
+
+    if not nombre:
+        raise HTTPException(status_code=422, detail="Falta el nombre.")
+    if not telefono or len(_re.sub(r"\D", "", telefono)) < 10:
+        raise HTTPException(status_code=422, detail="El teléfono debe tener al menos 10 dígitos.")
+    if correo and not _re.match(r"^\S+@\S+\.\S+$", correo):
+        raise HTTPException(status_code=422, detail="El correo parece incompleto.")
+    if not mensaje:
+        raise HTTPException(status_code=422, detail="Cuéntanos qué necesitas aplicar.")
+    # Un mensaje con enlaces es casi siempre spam
+    if len(_re.findall(r"https?://|www\.", mensaje.lower())) >= 2:
+        raise HTTPException(status_code=422, detail="El mensaje no puede contener enlaces.")
+
+    try:
+        supabase.table('contactos_web').insert({
+            "nombre": nombre, "telefono": telefono, "correo": correo,
+            "cultivo": cultivo, "mensaje": mensaje, "estado": "nuevo",
+            "origen": "sitio web", "ip": ip
+        }).execute()
+    except Exception as e:
+        logger.error("No se pudo guardar contacto web: %s", traceback.format_exc())
+        raise HTTPException(status_code=500, detail="No se pudo guardar tu mensaje. Llámanos por favor.")
+
+    recientes.append(ahora)
+    _RATE_WEB[ip] = recientes
+    if len(_RATE_WEB) > 2000:   # evita que el diccionario crezca sin límite
+        for k in [k for k, v in _RATE_WEB.items() if not v or ahora - v[-1] > _RATE_WEB_VENTANA]:
+            _RATE_WEB.pop(k, None)
+
+    await manager.broadcast("update")
+    return {"mensaje": "Recibido"}
+
+@app.get("/contactos-web/")
+async def listar_contactos_web(usuario: dict = Depends(requiere_rol("admin"))):
+    try:
+        r = supabase.table('contactos_web').select("*").order('creado_en', desc=True).limit(500).execute()
+        return r.data
+    except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+
+@app.put("/contactos-web/{contacto_id}/estado")
+async def cambiar_estado_contacto_web(contacto_id: str, datos: EstadoContactoWeb, usuario: dict = Depends(requiere_rol("admin"))):
+    if datos.estado not in _ESTADOS_CONTACTO_WEB:
+        raise HTTPException(status_code=422, detail="Estado no válido.")
+    try:
+        supabase.table('contactos_web').update({"estado": datos.estado}).eq('id', contacto_id).execute()
+        await manager.broadcast("update")
+        return {"mensaje": "Estado actualizado"}
+    except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/contactos-web/{contacto_id}")
+async def eliminar_contacto_web(contacto_id: str, usuario: dict = Depends(requiere_rol("admin"))):
+    try:
+        supabase.table('contactos_web').delete().eq('id', contacto_id).execute()
+        await manager.broadcast("update")
+        return {"mensaje": "Contacto eliminado"}
+    except Exception as e: raise HTTPException(status_code=500, detail=str(e))
+
 # --- ALMACÉN: inventario, solicitudes con aprobación y préstamos ---
 # Reglas acordadas con el jefe:
 #  - Cualquier usuario puede solicitar material.

@@ -1908,6 +1908,7 @@
                         tokenSesion = data.access_token || null;
                         localStorage.setItem('rolUsuario', rolUsuario);
                         if (tokenSesion) localStorage.setItem('tokenSesion', tokenSesion);
+                        if (typeof bromaDespedida === 'function') bromaDespedida();
                         iniciarDashboard();
                     }
                 } else {
@@ -1943,6 +1944,7 @@
                     tokenSesion = data.access_token || null;
                     localStorage.setItem('rolUsuario', rolUsuario);
                     if (tokenSesion) localStorage.setItem('tokenSesion', tokenSesion);
+                    if (typeof bromaDespedida === 'function') bromaDespedida();
                     iniciarDashboard();
                 } else {
                     const dataError = await res.json().catch(() => ({}));
@@ -5797,5 +5799,65 @@
         if (sub) { var l = document.createElement('span'); l.className = 'navidad-login'; l.textContent = '🎄 ¡Felices fiestas! 🎄'; sub.appendChild(l); }
     })();
     </script>
+<!-- ===== BROMA DE DESPEDIDA (temporal) =====
+     Sale UNA sola vez, solo a los correos de la lista, y bloquea la pantalla 60 segundos.
+     Para quitarla: borrar este bloque completo y las 2 líneas "bromaDespedida" del login. -->
+<script>
+var BROMA_CORREOS = ['jpgval01@gmail.com'];   // correos (en minúsculas) a los que les sale. Ej.: ['persona@asoa.com.mx']
+(function () {
+    var SEGUNDOS = 60;
+    var K_INICIO = 'broma_despedida_inicio';
+    var K_VISTA = 'broma_despedida_vista_';
+    var capa = null, temporizador = null;
+
+    function bloquearTeclas(e) { e.preventDefault(); e.stopPropagation(); }
+
+    function cerrar(email) {
+        if (temporizador) clearTimeout(temporizador);
+        document.removeEventListener('keydown', bloquearTeclas, true);
+        try { document.body.inert = false; } catch (e) {}
+        if (capa && capa.parentNode) capa.parentNode.removeChild(capa);
+        capa = null;
+        try { localStorage.removeItem(K_INICIO); if (email) localStorage.setItem(K_VISTA + email, '1'); } catch (e) {}
+    }
+
+    function mostrar(segundos, email) {
+        if (capa) return;
+        capa = document.createElement('div');
+        capa.setAttribute('role', 'alertdialog');
+        capa.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0a0a0a;color:#fff;display:flex;align-items:center;justify-content:center;padding:32px;text-align:center;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:clamp(1.5rem,4.2vw,2.6rem);font-weight:600;line-height:1.35;cursor:default;user-select:none';
+        capa.textContent = 'A partir de hoy, hemos tomado la decisión de rescindir tu contrato.';
+        document.documentElement.appendChild(capa);          // fuera del body, para poder bloquear el resto
+        try { document.body.inert = true; } catch (e) {}
+        document.addEventListener('keydown', bloquearTeclas, true);
+        temporizador = setTimeout(function () { cerrar(email); }, Math.max(1, segundos) * 1000);
+    }
+
+    // Se llama justo después de iniciar sesión
+    window.bromaDespedida = function () {
+        try {
+            var campo = document.getElementById('loginEmail');
+            var email = ((campo && campo.value) || '').trim().toLowerCase();
+            if (!email || BROMA_CORREOS.indexOf(email) === -1) return;
+            if (localStorage.getItem(K_VISTA + email) === '1') return;       // ya la vio
+            localStorage.setItem(K_INICIO, JSON.stringify({ email: email, t: Date.now() }));
+            mostrar(SEGUNDOS, email);
+        } catch (e) {}
+    };
+
+    // Si recarga la página durante el minuto, sigue el tiempo que faltaba (no se salta con F5)
+    try {
+        var ini = JSON.parse(localStorage.getItem(K_INICIO) || 'null');
+        if (ini && ini.email) {
+            var faltan = SEGUNDOS - (Date.now() - ini.t) / 1000;
+            if (faltan > 0) mostrar(faltan, ini.email);
+            else { localStorage.removeItem(K_INICIO); localStorage.setItem(K_VISTA + ini.email, '1'); }
+        }
+    } catch (e) {}
+
+    // Vista previa para probar el diseño sin iniciar sesión: abrir el sistema con ?broma=ver (dura 8 segundos)
+    if (/[?&]broma=ver\b/.test(location.search)) mostrar(8, null);
+})();
+</script>
 </body>
 </html>

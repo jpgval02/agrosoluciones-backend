@@ -5800,12 +5800,12 @@
     })();
     </script>
 <!-- ===== BROMA DE DESPEDIDA (temporal) =====
-     Sale UNA sola vez, solo a los correos de la lista, y bloquea la pantalla 60 segundos.
+     Sale UNA sola vez, solo a los correos de la lista, y bloquea la pantalla unos segundos (ver SEGUNDOS).
      Para quitarla: borrar este bloque completo y las 2 líneas "bromaDespedida" del login. -->
 <script>
-var BROMA_CORREOS = ['jpgval01@gmail.com'];   // correos (en minúsculas) a los que les sale. Ej.: ['persona@asoa.com.mx']
+var BROMA_CORREOS = ['elena.toral@asoa.com.mx'];   // correos (en minúsculas) a los que les sale. Ej.: ['persona@asoa.com.mx']
 (function () {
-    var SEGUNDOS = 60;
+    var SEGUNDOS = 15;   // cuánto dura la pantalla (en segundos)
     var K_INICIO = 'broma_despedida_inicio';
     var K_VISTA = 'broma_despedida_vista_';
     var capa = null, temporizador = null;
@@ -5825,8 +5825,14 @@ var BROMA_CORREOS = ['jpgval01@gmail.com'];   // correos (en minúsculas) a los 
         if (capa) return;
         capa = document.createElement('div');
         capa.setAttribute('role', 'alertdialog');
-        capa.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0a0a0a;color:#fff;display:flex;align-items:center;justify-content:center;padding:32px;text-align:center;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:clamp(1.5rem,4.2vw,2.6rem);font-weight:600;line-height:1.35;cursor:default;user-select:none';
-        capa.textContent = 'A partir de hoy, hemos tomado la decisión de rescindir tu contrato.';
+        capa.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0a0a0a;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px;text-align:center;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:clamp(1.5rem,4.2vw,2.6rem);font-weight:600;line-height:1.35;cursor:default;user-select:none';
+        var texto = document.createElement('div');
+        texto.textContent = 'A partir de hoy, hemos tomado la decisión de rescindir tu contrato.';
+        var sub = document.createElement('div');
+        sub.textContent = 'Tu acceso ha sido dado de baja';
+        sub.style.cssText = 'margin-top:clamp(18px,3vw,32px);font-size:.62em;font-weight:500;color:#b8b8b8';
+        capa.appendChild(texto);
+        capa.appendChild(sub);
         document.documentElement.appendChild(capa);          // fuera del body, para poder bloquear el resto
         try { document.body.inert = true; } catch (e) {}
         document.addEventListener('keydown', bloquearTeclas, true);

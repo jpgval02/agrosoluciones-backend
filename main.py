@@ -189,6 +189,9 @@ class ServicioNuevo(BaseModel):
     ingreso_suministros: Optional[float] = 0.0
     metodo_pago: Optional[str] = "Efectivo"
     notificar_a: Optional[List[str]] = []
+    # Seguimiento que se repite: cada N días o meses (si van vacíos, el seguimiento es de una sola fecha)
+    frecuencia_seguimiento_cantidad: Optional[int] = None
+    frecuencia_seguimiento_unidad: Optional[str] = None
 
 class ContactoNuevo(BaseModel):
     nombre: str
@@ -205,6 +208,7 @@ class MetasMensuales(BaseModel):
 
 class SeguimientoHecho(BaseModel):
     fecha_completado: str
+    fecha_iso: Optional[str] = None   # día local de quien presionó "Hecho" (AAAA-MM-DD)
 
 class CotizacionNueva(BaseModel):
     cliente_id: str
@@ -526,10 +530,45 @@ CAMPOS_FINANCIEROS_SERVICIO = [
     'precio_por_ha', 'ingreso_viaticos', 'ingreso_suministros', 'descuento'
 ]
 
+# --- SEGUIMIENTOS QUE SE REPITEN (cada N días o meses) ---
+from zoneinfo import ZoneInfo
+import calendar as _calendar
+from datetime import timedelta
+
+def _sumar_frecuencia(base: date, cantidad: int, unidad: str) -> date:
+    """base + N días, o base + N meses (si el mes destino no tiene ese día, usa su último día)."""
+    if unidad == "meses":
+        mes0 = base.month - 1 + cantidad
+        anio = base.year + mes0 // 12
+        mes = mes0 % 12 + 1
+        dia = min(base.day, _calendar.monthrange(anio, mes)[1])
+        return date(anio, mes, dia)
+    return base + timedelta(days=cantidad)
+
+def _frecuencia_valida(cantidad, unidad):
+    if cantidad is None and not unidad:
+        return None
+    if cantidad is None or unidad not in ("dias", "meses") or cantidad < 1 or cantidad > 120:
+        raise HTTPException(status_code=422, detail="La frecuencia del seguimiento no es válida (usa un número de días o meses).")
+    return (int(cantidad), unidad)
+
+def _datos_de_servicio(servicio: "ServicioNuevo") -> dict:
+    """Datos para guardar. Las columnas de frecuencia solo se mandan si hay frecuencia,
+    así el sistema sigue funcionando aunque la migración 12 aún no se haya corrido."""
+    datos = servicio.dict(exclude={'notificar_a'})
+    frec = _frecuencia_valida(datos.get('frecuencia_seguimiento_cantidad'), datos.get('frecuencia_seguimiento_unidad'))
+    if frec:
+        datos['frecuencia_seguimiento_cantidad'], datos['frecuencia_seguimiento_unidad'] = frec
+    else:
+        datos.pop('frecuencia_seguimiento_cantidad', None)
+        datos.pop('frecuencia_seguimiento_unidad', None)
+    return datos
+
 @app.post("/servicios/")
 async def registrar_servicio(servicio: ServicioNuevo, usuario: dict = Depends(requiere_rol("admin", "operador", "auxiliar_del_auxiliar"))):
+    _frecuencia_valida(servicio.frecuencia_seguimiento_cantidad, servicio.frecuencia_seguimiento_unidad)
     try:
-        respuesta = supabase.table('servicios_aplicacion').insert(servicio.dict(exclude={'notificar_a'})).execute()
+        respuesta = supabase.table('servicios_aplicacion').insert(_datos_de_servicio(servicio)).execute()
 
         # Si esta venta viene de una cotización, la marcamos como convertida (relación real, no por texto)
         if servicio.cotizacion_id:
@@ -600,12 +639,17 @@ async def eliminar_contacto(contacto_id: str, usuario: dict = Depends(requiere_r
 
 @app.put("/servicios/{servicio_id}")
 async def actualizar_servicio(servicio_id: str, servicio: ServicioNuevo, usuario: dict = Depends(requiere_rol("admin", "operador", "auxiliar_del_auxiliar"))):
+    _frecuencia_valida(servicio.frecuencia_seguimiento_cantidad, servicio.frecuencia_seguimiento_unidad)
     try:
         # Vemos si esta venta ya tenía otra cotización ligada, para poder liberarla si cambió
         anterior = supabase.table('servicios_aplicacion').select('cotizacion_id').eq('id', servicio_id).execute()
         cotizacion_id_anterior = anterior.data[0].get('cotizacion_id') if len(anterior.data) > 0 else None
 
-        respuesta = supabase.table('servicios_aplicacion').update(servicio.dict(exclude={'notificar_a'})).eq('id', servicio_id).execute()
+        respuesta = supabase.table('servicios_aplicacion').update(_datos_de_servicio(servicio)).eq('id', servicio_id).execute()
+        if servicio.frecuencia_seguimiento_cantidad is None:
+            # Si antes tenía frecuencia y ahora se eligió "No repetir", la quitamos
+            try: supabase.table('servicios_aplicacion').update({'frecuencia_seguimiento_cantidad': None, 'frecuencia_seguimiento_unidad': None}).eq('id', servicio_id).execute()
+            except Exception: pass
 
         if cotizacion_id_anterior and cotizacion_id_anterior != servicio.cotizacion_id:
             try: supabase.table('cotizaciones').update({'estado': 'Pendiente'}).eq('id', cotizacion_id_anterior).execute()
@@ -663,21 +707,58 @@ async def subir_encuesta(servicio_id: str, archivo: UploadFile = File(...), usua
 @app.post("/api/servicios/{servicio_id}/hecho")
 async def marcar_seguimiento_hecho(servicio_id: str, req: SeguimientoHecho, usuario: dict = Depends(obtener_usuario_actual)):
     try:
-        res = supabase.table('servicios_aplicacion').select('observaciones').eq('id', servicio_id).execute()
+        # Intentamos leer también la frecuencia; si la columna aún no existe (migración 12 pendiente), seguimos como antes
+        frecuencia = None
+        try:
+            res = supabase.table('servicios_aplicacion').select('observaciones, frecuencia_seguimiento_cantidad, frecuencia_seguimiento_unidad').eq('id', servicio_id).execute()
+            if len(res.data) > 0 and res.data[0].get('frecuencia_seguimiento_cantidad') and res.data[0].get('frecuencia_seguimiento_unidad') in ("dias", "meses"):
+                frecuencia = (int(res.data[0]['frecuencia_seguimiento_cantidad']), res.data[0]['frecuencia_seguimiento_unidad'])
+        except Exception:
+            res = supabase.table('servicios_aplicacion').select('observaciones').eq('id', servicio_id).execute()
+
         obs_actual = ""
         if len(res.data) > 0:
             obs_actual = res.data[0].get('observaciones') or ""
-            
         separador = "\n" if obs_actual else ""
-        nueva_obs = f"{obs_actual}{separador}[Sistema] Seguimiento completado el {req.fecha_completado}."
-        
+
+        proxima = None
+        if frecuencia:
+            try:
+                hoy = date.fromisoformat(req.fecha_iso) if req.fecha_iso else datetime.now(ZoneInfo("America/Mexico_City")).date()
+            except ValueError:
+                hoy = datetime.now(ZoneInfo("America/Mexico_City")).date()
+            proxima = _sumar_frecuencia(hoy, frecuencia[0], frecuencia[1]).isoformat()
+
+        nota = f"[Sistema] Seguimiento completado el {req.fecha_completado}."
+        if proxima:
+            nota += f" Próximo seguimiento: {proxima}."
+
+        supabase.table('servicios_aplicacion').update({
+            "fecha_seguimiento": proxima,
+            "observaciones": f"{obs_actual}{separador}{nota}"
+        }).eq('id', servicio_id).execute()
+
+        await manager.broadcast("update")
+        return {"mensaje": "Seguimiento completado", "proxima_fecha": proxima}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/servicios/{servicio_id}/terminar-seguimiento")
+async def terminar_seguimientos(servicio_id: str, req: SeguimientoHecho, usuario: dict = Depends(obtener_usuario_actual)):
+    """Detiene los avisos repetidos de este servicio (borra la fecha y la frecuencia)."""
+    try:
+        res = supabase.table('servicios_aplicacion').select('observaciones').eq('id', servicio_id).execute()
+        obs_actual = (res.data[0].get('observaciones') or "") if len(res.data) > 0 else ""
+        separador = "\n" if obs_actual else ""
+        nota = f"[Sistema] Seguimientos terminados el {req.fecha_completado} por {usuario['nombre']}."
         supabase.table('servicios_aplicacion').update({
             "fecha_seguimiento": None,
-            "observaciones": nueva_obs
+            "observaciones": f"{obs_actual}{separador}{nota}"
         }).eq('id', servicio_id).execute()
-        
+        try: supabase.table('servicios_aplicacion').update({'frecuencia_seguimiento_cantidad': None, 'frecuencia_seguimiento_unidad': None}).eq('id', servicio_id).execute()
+        except Exception: pass
         await manager.broadcast("update")
-        return {"mensaje": "Seguimiento completado"}
+        return {"mensaje": "Seguimientos terminados"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

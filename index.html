@@ -312,6 +312,14 @@
                                 <div><label class="text-[10px] text-gray-500 font-bold uppercase">Fecha de Venta</label><input type="date" id="fecha_aplicacion" required class="w-full px-3 py-2 bg-gray-50 border text-sm rounded-lg text-gray-600"></div>
                                 <div><label class="text-[10px] text-gray-500 font-bold uppercase">Fecha Seguimiento</label><input type="date" id="fecha_seguimiento" class="w-full px-3 py-2 bg-gray-50 border text-sm rounded-lg text-gray-600"></div>
                             </div>
+                            <div>
+                                <label class="text-[10px] text-gray-500 font-bold uppercase">Repetir seguimiento cada <span class="normal-case font-medium text-gray-400">(déjalo vacío si es una sola vez)</span></label>
+                                <div class="flex gap-2 mt-1">
+                                    <input type="number" id="seg_frec_cantidad" min="1" max="120" step="1" placeholder="Ej. 3" class="w-24 px-3 py-2 bg-gray-50 border text-sm rounded-lg text-gray-600">
+                                    <select id="seg_frec_unidad" class="px-3 py-2 bg-gray-50 border text-sm rounded-lg text-gray-600"><option value="dias">días</option><option value="meses" selected>meses</option></select>
+                                </div>
+                                <p id="seg_frec_ayuda" class="text-[10px] text-gray-400 mt-1">Se cuenta desde la fecha de venta y, cada vez que marquen "Hecho", desde ese día. Solo se detiene con "Terminar seguimientos".</p>
+                            </div>
                             <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-end">
                                 <div>
                                     <label class="text-[10px] text-gray-500 font-bold uppercase">Ingresos Total ($)</label>
@@ -3712,7 +3720,8 @@
                                 id: s.id,
                                 nombre: nombre,
                                 dias: diffTime,
-                                fecha: s.fecha_seguimiento
+                                fecha: s.fecha_seguimiento,
+                                repite: textoFrecuencia(s)
                             });
                         }
                     }
@@ -3803,11 +3812,12 @@
                     <div class="flex justify-between items-start mb-1">
                         <p class="font-bold text-white text-sm truncate pr-2">${seg.nombre}</p>
                     </div>
-                    <p class="text-[10px] text-gray-400 mb-2">${textoDias} (${seg.fecha})</p>
+                    <p class="text-[10px] text-gray-400 mb-2">${textoDias} (${seg.fecha})${seg.repite ? ` · <span class="text-sky-300"><i class="fa-solid fa-rotate"></i> ${seg.repite}</span>` : ''}</p>
                     <div class="flex gap-2 mt-2">
                         <button onclick="cerrarPanelNotif(); cambiarVista('ventas-crm');" class="flex-1 bg-gray-700 hover:bg-gray-600 text-white text-[10px] font-bold py-1.5 rounded transition-colors border border-gray-600 shadow-sm">Ver CRM</button>
                         <button id="btn-hecho-${seg.id}" onclick="marcarHechoPanel('${seg.id}')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold py-1.5 rounded transition-colors flex items-center justify-center gap-1 shadow-sm"><i class="fa-solid fa-check"></i> Hecho</button>
                     </div>
+                    ${seg.repite ? `<button onclick="terminarSeguimientosPanel('${seg.id}')" class="w-full mt-2 bg-transparent hover:bg-gray-700 text-gray-400 hover:text-white text-[10px] font-bold py-1 rounded border border-gray-600 transition-colors"><i class="fa-solid fa-stop mr-1"></i> Terminar seguimientos</button>` : ''}
                 `;
                 lista.appendChild(tarjeta);
             });
@@ -3832,6 +3842,12 @@
             panel.classList.remove('flex');
         }
         
+        function fechaLocalISO() {
+            const h = new Date();
+            return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}`;
+        }
+        function fechaBonita(iso) { const [a, m, d] = String(iso).split('-'); return `${d}/${m}/${a}`; }
+
         async function marcarHechoPanel(id) {
             const btn = document.getElementById(`btn-hecho-${id}`);
             const originalHTML = btn.innerHTML;
@@ -3844,19 +3860,26 @@
                 const res = await fetchAPI(`${API_URL}/api/servicios/${id}/hecho`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ fecha_completado: fechaHoy })
+                    body: JSON.stringify({ fecha_completado: fechaHoy, fecha_iso: fechaLocalISO() })
                 });
                 
                 if(res.ok) {
+                    const resp = await res.json().catch(() => ({}));
+                    // Actualizamos la copia local para que la campanita no vuelva a mostrar la fecha anterior
+                    const sLocal = memoriaServicios.find(x => String(x.id) === String(id));
+                    if (sLocal) sLocal.fecha_seguimiento = resp.proxima_fecha || null;
+
                     btn.classList.remove('bg-emerald-600', 'hover:bg-emerald-500');
                     btn.classList.add('bg-gray-700', 'text-emerald-400');
-                    btn.innerHTML = '<i class="fa-solid fa-check-double"></i> ¡Auditado!';
+                    btn.innerHTML = resp.proxima_fecha
+                        ? `<i class="fa-solid fa-check-double"></i> Próximo: ${fechaBonita(resp.proxima_fecha)}`
+                        : '<i class="fa-solid fa-check-double"></i> ¡Auditado!';
                     
                     setTimeout(() => {
                         const tarjeta = document.getElementById(`notif-${id}`);
                         if(tarjeta) tarjeta.remove();
                         revisarSeguimientos(); 
-                    }, 1000);
+                    }, resp.proxima_fecha ? 1800 : 1000);
                 } else {
                     alert("Error al actualizar la base de datos.");
                     btn.innerHTML = originalHTML;
@@ -3866,6 +3889,23 @@
                 alert("Falla de conexión.");
                 btn.innerHTML = originalHTML;
                 btn.disabled = false;
+            }
+        }
+
+        async function terminarSeguimientosPanel(id) {
+            if (!confirm('¿Terminar los seguimientos de este productor? Ya no se volverá a avisar de este servicio.')) return;
+            try {
+                const res = await fetchAPI(`${API_URL}/api/servicios/${id}/terminar-seguimiento`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ fecha_completado: new Date().toLocaleDateString('es-MX') })
+                });
+                if (!res.ok) throw new Error();
+                const sLocal = memoriaServicios.find(x => String(x.id) === String(id));
+                if (sLocal) { sLocal.fecha_seguimiento = null; sLocal.frecuencia_seguimiento_cantidad = null; sLocal.frecuencia_seguimiento_unidad = null; }
+                revisarSeguimientos();
+            } catch (e) {
+                alert('No se pudo terminar el seguimiento. Intenta de nuevo.');
             }
         }
 
@@ -5270,7 +5310,7 @@
             const cl = pr ? memoriaClientes.find(c => String(c.id) === String(pr.cliente_id)) : null; 
             let noControl = (cl && cl.no_cliente) ? cl.no_cliente : (s.id ? String(s.id).substring(0,6).toUpperCase() : 'S/N');
             let totalGasto = s.gastos || 0; let totalIngreso = s.costo_servicio || 0;
-            return `<tr><td class="td-excel bg-gray-50 font-extrabold text-emerald-800">${noControl}</td><td class="td-excel">${cl?cl.nombre:'N/A'}</td><td class="td-excel">${cl?cl.apellidos:'N/A'}</td><td class="td-excel">${cl?cl.telefono:'N/A'}</td><td class="td-excel">${pr?pr.tipo_cultivo:'N/A'}</td><td class="td-excel text-center">${s.ha_trabajadas || (pr?pr.superficie_has:'0')}</td><td class="td-excel">${pr?pr.direccion:'N/A'}</td><td class="td-excel">${s.no_cotizacion||'S/N'}</td><td class="td-excel">${s.no_orden||'S/N'}</td><td class="td-excel">${s.fecha_aplicacion||'S/N'}</td><td class="td-excel text-right text-green-700 font-bold">$${totalIngreso.toLocaleString()}</td><td class="td-excel text-right text-red-600 font-bold">$${totalGasto.toLocaleString()}</td><td class="td-excel text-right text-blue-700 font-bold">$${(totalIngreso-totalGasto).toLocaleString()}</td><td class="td-excel text-center">${s.fecha_seguimiento||'S/N'}</td><td class="td-excel text-center">${s.no_factura||'S/N'}</td><td class="td-excel max-w-[150px] truncate">${s.observaciones||''}</td><td class="td-excel text-center">
+            return `<tr><td class="td-excel bg-gray-50 font-extrabold text-emerald-800">${noControl}</td><td class="td-excel">${cl?cl.nombre:'N/A'}</td><td class="td-excel">${cl?cl.apellidos:'N/A'}</td><td class="td-excel">${cl?cl.telefono:'N/A'}</td><td class="td-excel">${pr?pr.tipo_cultivo:'N/A'}</td><td class="td-excel text-center">${s.ha_trabajadas || (pr?pr.superficie_has:'0')}</td><td class="td-excel">${pr?pr.direccion:'N/A'}</td><td class="td-excel">${s.no_cotizacion||'S/N'}</td><td class="td-excel">${s.no_orden||'S/N'}</td><td class="td-excel">${s.fecha_aplicacion||'S/N'}</td><td class="td-excel text-right text-green-700 font-bold">$${totalIngreso.toLocaleString()}</td><td class="td-excel text-right text-red-600 font-bold">$${totalGasto.toLocaleString()}</td><td class="td-excel text-right text-blue-700 font-bold">$${(totalIngreso-totalGasto).toLocaleString()}</td><td class="td-excel text-center">${s.fecha_seguimiento||'S/N'}${textoFrecuencia(s) ? ` <span class="text-sky-600" title="Se repite ${textoFrecuencia(s)}"><i class="fa-solid fa-rotate"></i></span>` : ''}</td><td class="td-excel text-center">${s.no_factura||'S/N'}</td><td class="td-excel max-w-[150px] truncate">${s.observaciones||''}</td><td class="td-excel text-center">
                 ${s.url_encuesta 
                     ? `<a href="${s.url_encuesta}" target="_blank" class="text-emerald-600 hover:text-emerald-800 mr-2" title="Ver encuesta"><i class="fa-solid fa-file-circle-check text-lg"></i></a><button onclick="abrirModalEncuesta('${s.id}')" class="text-gray-400 hover:text-purple-600" title="Reemplazar encuesta"><i class="fa-solid fa-rotate text-sm"></i></button>`
                     : `<button onclick="abrirModalEncuesta('${s.id}')" class="text-gray-400 hover:text-purple-600" title="Subir encuesta"><i class="fa-solid fa-file-arrow-up text-lg"></i></button>`
@@ -5309,6 +5349,8 @@
                 costo_servicio: parseFloat(document.getElementById('costo_servicio').value || 0), estado_cuenta: 'Cobrado', satisfaccion: 5,
                 no_cotizacion: document.getElementById('no_cotizacion_venta').value, cotizacion_id: document.getElementById('cotizacion_id_venta').value || null, descuento: parseFloat(document.getElementById('venta_descuento').value) || 0, no_orden: document.getElementById('no_orden').value,
                 gastos: parseFloat(document.getElementById('gastos').value || 0), fecha_seguimiento: document.getElementById('fecha_seguimiento').value,
+                frecuencia_seguimiento_cantidad: (parseInt(document.getElementById('seg_frec_cantidad').value) > 0 ? parseInt(document.getElementById('seg_frec_cantidad').value) : null),
+                frecuencia_seguimiento_unidad: (parseInt(document.getElementById('seg_frec_cantidad').value) > 0 ? document.getElementById('seg_frec_unidad').value : null),
                 no_factura: document.getElementById('no_factura').value, observaciones: document.getElementById('observaciones').value,
                 gasto_gasolina_unidad: parseFloat(document.getElementById('h_gas_unidad').value || 0), gasto_gasolina_generador: parseFloat(document.getElementById('h_gas_gen').value || 0), gasto_sueldos: parseFloat(document.getElementById('h_sueldos').value || 0), gasto_insumos: parseFloat(document.getElementById('h_insumos').value || 0), agroquimico_usado: document.getElementById('h_agroquimico_usado').value || '', gasto_comidas: parseFloat(document.getElementById('h_comidas').value || 0), gasto_oxxo: parseFloat(document.getElementById('h_oxxo').value || 0), gasto_accesorios_refacciones: parseFloat(document.getElementById('h_accesorios').value || 0),
                 ha_trabajadas: parseFloat(document.getElementById('h_ha_trabajadas').value || 0), precio_por_ha: parseFloat(document.getElementById('h_precio_por_ha').value || 0), ingreso_viaticos: parseFloat(document.getElementById('h_ingreso_viaticos').value || 0), ingreso_suministros: parseFloat(document.getElementById('h_ingreso_suministros').value || 0),
@@ -5404,7 +5446,7 @@
         function prepararEdicionServicio(id) { 
             const s = memoriaServicios.find(x => String(x.id) === String(id)); 
             if(!s) return;
-            document.getElementById('editServioId').value = s.id; document.getElementById('selectPropiedad2').value = s.propiedad_id; document.getElementById('fecha_aplicacion').value = s.fecha_aplicacion||''; document.getElementById('costo_servicio').value = s.costo_servicio||''; document.getElementById('no_cotizacion_venta').value = s.no_cotizacion||''; document.getElementById('no_orden').value = s.no_orden||''; document.getElementById('gastos').value = s.gastos||''; document.getElementById('fecha_seguimiento').value = s.fecha_seguimiento||''; document.getElementById('no_factura').value = s.no_factura||''; document.getElementById('observaciones').value = s.observaciones||''; 
+            document.getElementById('editServioId').value = s.id; document.getElementById('selectPropiedad2').value = s.propiedad_id; document.getElementById('fecha_aplicacion').value = s.fecha_aplicacion||''; document.getElementById('costo_servicio').value = s.costo_servicio||''; document.getElementById('no_cotizacion_venta').value = s.no_cotizacion||''; document.getElementById('no_orden').value = s.no_orden||''; document.getElementById('gastos').value = s.gastos||''; document.getElementById('fecha_seguimiento').value = s.fecha_seguimiento||''; document.getElementById('fecha_seguimiento').dataset.auto = '0'; document.getElementById('seg_frec_cantidad').value = s.frecuencia_seguimiento_cantidad || ''; document.getElementById('seg_frec_unidad').value = s.frecuencia_seguimiento_unidad || 'meses'; document.getElementById('no_factura').value = s.no_factura||''; document.getElementById('observaciones').value = s.observaciones||''; 
             poblarSelectCotizaciones(s.cotizacion_id || '');
             document.getElementById('cotizacion_id_venta').value = s.cotizacion_id || '';
             const brutoEdicion = (parseFloat(s.ha_trabajadas)||0) * (parseFloat(s.precio_por_ha)||0) + (parseFloat(s.ingreso_viaticos)||0) + (parseFloat(s.ingreso_suministros)||0);
@@ -5418,8 +5460,45 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
         
+        // ---------- Seguimientos que se repiten ----------
+        function sumarFrecuenciaISO(iso, cantidad, unidad) {
+            const [a, m, d] = iso.split('-').map(Number);
+            if (unidad === 'meses') {
+                const mes0 = (m - 1) + cantidad;
+                const anio = a + Math.floor(mes0 / 12), mes = (mes0 % 12) + 1;
+                const ultimo = new Date(anio, mes, 0).getDate();
+                return `${anio}-${String(mes).padStart(2, '0')}-${String(Math.min(d, ultimo)).padStart(2, '0')}`;
+            }
+            const f = new Date(a, m - 1, d + cantidad);
+            return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`;
+        }
+        function textoFrecuencia(s) {
+            const n = parseInt(s.frecuencia_seguimiento_cantidad);
+            if (!n) return '';
+            const u = s.frecuencia_seguimiento_unidad === 'meses' ? (n === 1 ? 'mes' : 'meses') : (n === 1 ? 'día' : 'días');
+            return `cada ${n} ${u}`;
+        }
+        function autoFechaSeguimiento() {
+            const cant = parseInt(document.getElementById('seg_frec_cantidad').value);
+            const unidad = document.getElementById('seg_frec_unidad').value;
+            const fv = document.getElementById('fecha_aplicacion').value;
+            const campo = document.getElementById('fecha_seguimiento');
+            if (!cant || cant < 1 || !fv) return;
+            // Solo rellenamos si está vacía o si la rellenamos nosotros antes (no pisamos una fecha escrita a mano)
+            if (campo.value === '' || campo.dataset.auto === '1') {
+                campo.value = sumarFrecuenciaISO(fv, cant, unidad);
+                campo.dataset.auto = '1';
+            }
+        }
+        ['seg_frec_cantidad', 'seg_frec_unidad', 'fecha_aplicacion'].forEach(id => {
+            const el = document.getElementById(id);
+            el.addEventListener('input', autoFechaSeguimiento);
+            el.addEventListener('change', autoFechaSeguimiento);
+        });
+        document.getElementById('fecha_seguimiento').addEventListener('input', function() { this.dataset.auto = '0'; });
+
         function limpiarFormService() { 
-            document.getElementById('servicioForm').reset(); document.getElementById('editServioId').value = ''; 
+            document.getElementById('servicioForm').reset(); document.getElementById('editServioId').value = ''; document.getElementById('fecha_seguimiento').dataset.auto = '0'; 
             ['h_gas_unidad', 'h_gas_gen', 'h_sueldos', 'h_insumos', 'h_comidas', 'h_oxxo', 'h_accesorios', 'h_ha_trabajadas', 'h_precio_por_ha', 'h_ingreso_viaticos', 'h_ingreso_suministros'].forEach(id => document.getElementById(id).value = 0);
             document.getElementById('h_agroquimico_usado').value = '';
             document.getElementById('h_metodo_pago').value = 'Efectivo';
